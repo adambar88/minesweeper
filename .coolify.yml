@@ -1,0 +1,13 @@
+# Coolify application configuration
+version: '1'
+name: game-minesweeper
+build_pack: dockerfile
+ports_exposes: "80"
+health_check:
+  enabled: true
+  path: "/"
+  return_code: 200
+  interval: 30
+  timeout: 5
+  retries: 3
+  start_period: 10
