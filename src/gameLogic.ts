@@ -65,11 +65,11 @@ export function placeMines(
         next[r][c] = { ...next[r][c], isMine: true }
     }
 
-    // Calculate adjacent counts
+// Calculate adjacent counts
     return calculateAdjacent(next, rows, cols)
 }
 
-function calculateAdjacent(board: Cell[][], rows: number, cols: number): Cell[][] {
+export function calculateAdjacent(board: Cell[][], rows: number, cols: number): Cell[][] {
     const next = board.map(row => row.map(cell => ({ ...cell })))
     for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
@@ -104,7 +104,7 @@ export function revealCells(
     const next = board.map(row => row.map(cell => ({ ...cell })))
     const cell = next[startRow][startCol]
 
-    if (cell.state !== 'hidden') return next
+    if (cell.state !== 'hidden' && cell.state !== 'question') return next
     if (cell.isMine) {
         // Reveal this mine only (caller handles game-over)
         next[startRow][startCol] = { ...cell, state: 'revealed' }
@@ -126,7 +126,7 @@ export function revealCells(
                     const key = `${nr},${nc}`
                     if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && !visited.has(key)) {
                         const neighbour = next[nr][nc]
-                        if (neighbour.state === 'hidden' && !neighbour.isMine) {
+                        if ((neighbour.state === 'hidden' || neighbour.state === 'question') && !neighbour.isMine) {
                             visited.add(key)
                             queue.push([nr, nc])
                         }
@@ -159,7 +159,7 @@ export function chordReveal(
             const nr = row + dr, nc = col + dc
             if (nr >= 0 && nr < rows && nc >= 0 && nc < cols) {
                 if (board[nr][nc].state === 'flagged') flagCount++
-                if (board[nr][nc].state === 'hidden') hiddenNeighbours.push([nr, nc])
+                if (board[nr][nc].state === 'hidden' || board[nr][nc].state === 'question') hiddenNeighbours.push([nr, nc])
             }
         }
     }

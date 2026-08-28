@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
     createEmptyBoard, placeMines, revealCells, chordReveal,
     checkWin, toggleFlag, countFlags, findSafeCell,
-    revealAllMines, getBoardConfig, flagAllMines,
+    revealAllMines, getBoardConfig, flagAllMines, calculateAdjacent,
 } from './gameLogic'
 import type { GameSettings } from './types'
 
@@ -328,3 +328,56 @@ describe('flagAllMines', () => {
         expect(result[0][1].state).toBe('hidden')
     })
 })
+
+// ── calculateAdjacent ──────────────────────────────────────────────────────
+
+describe('calculateAdjacent', () => {
+    it('correctly calculates adjacent numbers when a mine is added or removed', () => {
+        const board = createEmptyBoard(3, 3)
+        board[1][1] = { ...board[1][1], isMine: true }
+
+        const calculated = calculateAdjacent(board, 3, 3)
+        expect(calculated[0][0].adjacentMines).toBe(1)
+        expect(calculated[0][1].adjacentMines).toBe(1)
+        expect(calculated[0][2].adjacentMines).toBe(1)
+        expect(calculated[1][0].adjacentMines).toBe(1)
+        expect(calculated[1][2].adjacentMines).toBe(1)
+        expect(calculated[2][0].adjacentMines).toBe(1)
+        expect(calculated[2][1].adjacentMines).toBe(1)
+        expect(calculated[2][2].adjacentMines).toBe(1)
+
+        // Now simulate defusing the mine (shield or defuse magnet)
+        board[1][1] = { ...board[1][1], isMine: false }
+        const defused = calculateAdjacent(board, 3, 3)
+        for (let r = 0; r < 3; r++) {
+            for (let c = 0; c < 3; c++) {
+                expect(defused[r][c].adjacentMines).toBe(0)
+            }
+        }
+    })
+})
+
+// ── Question Mark State Interactions ───────────────────────────────────────
+
+describe('Question mark state interactions', () => {
+    it('reveals question mark cells during empty flood fill', () => {
+        const board = createEmptyBoard(3, 3)
+        board[0][1] = { ...board[0][1], state: 'question' }
+        const result = revealCells(board, 3, 3, 1, 1)
+
+        expect(result[0][1].state).toBe('revealed')
+        expect(result.flat().every(c => c.state === 'revealed')).toBe(true)
+    })
+
+    it('reveals question mark cells during chord reveal', () => {
+        const board = createEmptyBoard(3, 3)
+        board[1][1] = { ...board[1][1], state: 'revealed', adjacentMines: 1 }
+        board[0][0] = { ...board[0][0], state: 'flagged', isMine: true }
+        board[0][1] = { ...board[0][1], state: 'question' }
+
+        const { board: result, hitMine } = chordReveal(board, 3, 3, 1, 1)
+        expect(hitMine).toBe(false)
+        expect(result[0][1].state).toBe('revealed')
+    })
+})
+

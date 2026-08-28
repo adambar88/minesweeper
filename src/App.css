@@ -320,6 +320,8 @@ body {
     background: var(--board-bg);
     border-radius: 10px;
     border: 1px solid var(--border);
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
     user-select: none;
     touch-action: none;
     margin: 0 auto;
@@ -341,6 +343,9 @@ body {
         box-shadow 0.08s;
     cursor: pointer;
     position: relative;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
     touch-action: manipulation;
     /* size set inline via --cell-size */
     width: var(--cell-size);

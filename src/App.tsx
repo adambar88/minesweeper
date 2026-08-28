@@ -6,6 +6,7 @@ import {
     getBoardConfig, createEmptyBoard, placeMines,
     revealCells, chordReveal, checkWin, revealAllMines,
     toggleFlag, countFlags, findSafeCell, flagAllMines,
+    calculateAdjacent,
 } from './gameLogic'
 import {
     playRevealSound, playFlagSound, playExplosionSound,
@@ -58,10 +59,36 @@ const POWERUP_EMOJIS: Record<PowerUpType, string> = {
 
 // ── Storage helpers ────────────────────────────────────────
 
-function load<T>(key: string, fallback: T): T {
+function load<T extends object>(key: string, fallback: T): T {
     try {
         const item = localStorage.getItem(key)
-        return item ? { ...fallback, ...JSON.parse(item) } : fallback
+        if (!item) return fallback
+        const parsed = JSON.parse(item)
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return fallback
+        if (key === STORAGE_KEYS.stats) {
+            const parsedStats = parsed as Partial<Stats>
+            return {
+                ...fallback,
+                ...parsed,
+                bestTimes: { ...(fallback as unknown as Stats).bestTimes, ...(parsedStats.bestTimes || {}) },
+            }
+        }
+        if (key === STORAGE_KEYS.settings) {
+            const parsedSettings = parsed as Partial<GameSettings>
+            const validDifficulties: Difficulty[] = ['beginner', 'intermediate', 'expert', 'custom']
+            const difficulty = validDifficulties.includes(parsedSettings.difficulty as Difficulty)
+                ? (parsedSettings.difficulty as Difficulty)
+                : (fallback as unknown as GameSettings).difficulty
+            return {
+                ...fallback,
+                ...parsedSettings,
+                difficulty,
+                customRows: Math.max(5, Math.min(30, Number(parsedSettings.customRows) || 9)),
+                customCols: Math.max(5, Math.min(50, Number(parsedSettings.customCols) || 9)),
+                customMines: Math.max(1, Number(parsedSettings.customMines) || 10),
+            }
+        }
+        return { ...fallback, ...parsed }
     } catch {
         return fallback
     }
@@ -116,64 +143,68 @@ function reducer(state: GameState, action: Action): GameState {
             return initState(action.settings)
         }
 
-        case 'FIRST_CLICK': {
-            if (state.phase !== 'idle') return state
-            const newBoard = placeMines(board, rows, cols, state.config.mines, action.row, action.col)
-            const revealed = revealCells(newBoard, rows, cols, action.row, action.col)
-            const won = checkWin(revealed, rows, cols)
-            return {
-                ...state,
-                board: won ? flagAllMines(revealed, rows, cols) : revealed,
-                phase: won ? 'won' : 'running',
-                startTime: Date.now(),
-                flagCount: countFlags(revealed, rows, cols),
-            }
-        }
-
+        case 'FIRST_CLICK':
         case 'REVEAL': {
-            if (state.phase !== 'running') return state
-            const cell = board[action.row][action.col]
-            if (cell.state !== 'hidden') return state
+            if (state.phase !== 'idle' && state.phase !== 'running') return state
+
+            let currentBoard = board
+            let currentPhase = state.phase
+            let startTime = state.startTime
+
+            if (currentPhase === 'idle') {
+                if (board[action.row]?.[action.col]?.state === 'flagged') return state
+                currentBoard = placeMines(board, rows, cols, state.config.mines, action.row, action.col)
+                currentPhase = 'running'
+                startTime = Date.now()
+            }
+
+            const cell = currentBoard[action.row]?.[action.col]
+            if (!cell || (cell.state !== 'hidden' && cell.state !== 'question')) {
+                return { ...state, board: currentBoard, phase: currentPhase, startTime }
+            }
 
             if (cell.isMine) {
                 if (state.shieldActive) {
-                    // Shield absorbs one mine hit — reveal safely
-                    const safeBoard = revealCells(
-                        board.map((r, ri) => r.map((c, ci) =>
-                            ri === action.row && ci === action.col ? { ...c, isMine: false } : c
-                        )),
-                        rows, cols, action.row, action.col
-                    )
+                    // Shield absorbs one mine hit — convert mine to safe cell, recalculate adjacent counts
+                    let safeBoard = currentBoard.map((r, ri) => r.map((c, ci) =>
+                        ri === action.row && ci === action.col ? { ...c, isMine: false } : c
+                    ))
+                    safeBoard = calculateAdjacent(safeBoard, rows, cols)
+                    safeBoard = revealCells(safeBoard, rows, cols, action.row, action.col)
+                    const nextMines = Math.max(0, state.config.mines - 1)
                     const won = checkWin(safeBoard, rows, cols)
                     return {
                         ...state,
+                        config: { ...state.config, mines: nextMines },
                         board: won ? flagAllMines(safeBoard, rows, cols) : safeBoard,
                         phase: won ? 'won' : 'running',
+                        startTime,
                         shieldActive: false,
                         flagCount: countFlags(safeBoard, rows, cols),
                     }
                 }
                 // Game over
-                const lost = revealAllMines(board.map((r, ri) =>
+                const lost = revealAllMines(currentBoard.map((r, ri) =>
                     r.map((c, ci) => ri === action.row && ci === action.col ? { ...c, state: 'revealed' as const } : c)
                 ), rows, cols)
-                return { ...state, board: lost, phase: 'lost' }
+                return { ...state, board: lost, phase: 'lost', startTime }
             }
 
-            const newBoard = revealCells(board, rows, cols, action.row, action.col)
+            const newBoard = revealCells(currentBoard, rows, cols, action.row, action.col)
             const won = checkWin(newBoard, rows, cols)
             return {
                 ...state,
                 board: won ? flagAllMines(newBoard, rows, cols) : newBoard,
-                phase: won ? 'won' : 'running',
+                phase: won ? 'won' : currentPhase,
+                startTime,
                 flagCount: countFlags(newBoard, rows, cols),
             }
         }
 
         case 'FLAG': {
-            if (state.phase !== 'running') return state
-            const cell = board[action.row][action.col]
-            if (cell.state === 'revealed') return state
+            if (state.phase !== 'running' && state.phase !== 'idle') return state
+            const cell = board[action.row]?.[action.col]
+            if (!cell || cell.state === 'revealed') return state
             const newBoard = toggleFlag(board, action.row, action.col, action.allowQuestion)
             return { ...state, board: newBoard, flagCount: countFlags(newBoard, rows, cols) }
         }
@@ -184,11 +215,32 @@ function reducer(state: GameState, action: Action): GameState {
             if (hitMine) {
                 if (state.shieldActive) {
                     // Shield saves; defuse all revealed mines in chord result
-                    const safeBoard = chordBoard.map(r => r.map(c =>
-                        c.isMine && c.state === 'revealed' ? { ...c, isMine: false } : c
-                    ))
+                    let defusedCount = 0
+                    let safeBoard = chordBoard.map(r => r.map(c => {
+                        if (c.isMine && c.state === 'revealed') {
+                            defusedCount++
+                            return { ...c, isMine: false }
+                        }
+                        return c
+                    }))
+                    safeBoard = calculateAdjacent(safeBoard, rows, cols)
+                    for (let r = 0; r < rows; r++) {
+                        for (let c = 0; c < cols; c++) {
+                            if (safeBoard[r][c].state === 'revealed' && safeBoard[r][c].adjacentMines === 0) {
+                                safeBoard = revealCells(safeBoard, rows, cols, r, c)
+                            }
+                        }
+                    }
+                    const nextMines = Math.max(0, state.config.mines - defusedCount)
                     const won = checkWin(safeBoard, rows, cols)
-                    return { ...state, board: won ? flagAllMines(safeBoard, rows, cols) : safeBoard, phase: won ? 'won' : 'running', shieldActive: false, flagCount: countFlags(safeBoard, rows, cols) }
+                    return {
+                        ...state,
+                        config: { ...state.config, mines: nextMines },
+                        board: won ? flagAllMines(safeBoard, rows, cols) : safeBoard,
+                        phase: won ? 'won' : 'running',
+                        shieldActive: false,
+                        flagCount: countFlags(safeBoard, rows, cols),
+                    }
                 }
                 const lost = revealAllMines(chordBoard, rows, cols)
                 return { ...state, board: lost, phase: 'lost', flagCount: countFlags(lost, rows, cols) }
@@ -210,7 +262,7 @@ function reducer(state: GameState, action: Action): GameState {
         }
 
         case 'POWERUP_REVEAL_SAFE': {
-            if (state.powerUps['reveal-safe'] <= 0) return state
+            if (state.powerUps['reveal-safe'] <= 0 || state.phase !== 'running') return state
             const safeCell = findSafeCell(board, rows, cols)
             if (!safeCell) return state
             const [r, c] = safeCell
@@ -226,7 +278,7 @@ function reducer(state: GameState, action: Action): GameState {
         }
 
         case 'POWERUP_SHIELD': {
-            if (state.powerUps['shield'] <= 0) return state
+            if (state.powerUps['shield'] <= 0 || state.phase !== 'running') return state
             return {
                 ...state,
                 shieldActive: true,
@@ -235,7 +287,7 @@ function reducer(state: GameState, action: Action): GameState {
         }
 
         case 'POWERUP_SCAN': {
-            if (state.powerUps['scan'] <= 0) return state
+            if (state.powerUps['scan'] <= 0 || state.phase !== 'running') return state
             return {
                 ...state,
                 scanActive: true,
@@ -249,19 +301,22 @@ function reducer(state: GameState, action: Action): GameState {
         }
 
         case 'POWERUP_DEFUSE': {
-            if (state.powerUps['defuse'] <= 0) return state
-            const cell = board[action.row][action.col]
-            if (cell.state !== 'hidden' || !cell.isMine) return state
-            const newBoard = board.map((r, ri) => r.map((c, ci) =>
+            if (state.powerUps['defuse'] <= 0 || state.phase !== 'running') return state
+            const cell = board[action.row]?.[action.col]
+            if (!cell || (cell.state !== 'hidden' && cell.state !== 'flagged' && cell.state !== 'question') || !cell.isMine) return state
+            let newBoard = board.map((r, ri) => r.map((c, ci) =>
                 ri === action.row && ci === action.col ? { ...c, isMine: false } : c
             ))
-            // recalculate adjacent after defusing
+            newBoard = calculateAdjacent(newBoard, rows, cols)
+            const nextMines = Math.max(0, state.config.mines - 1)
             const won = checkWin(newBoard, rows, cols)
             return {
                 ...state,
+                config: { ...state.config, mines: nextMines },
                 board: won ? flagAllMines(newBoard, rows, cols) : newBoard,
                 phase: won ? 'won' : 'running',
                 powerUps: { ...state.powerUps, 'defuse': state.powerUps['defuse'] - 1 },
+                flagCount: countFlags(newBoard, rows, cols),
             }
         }
 
@@ -350,8 +405,8 @@ function CellView({ cell, row, col, cSize, scanActive, onReveal, onFlag, onChord
         else if (cell.state === 'revealed' && cell.adjacentMines > 0) onChord(row, col)
     }
 
-    function handleContextMenu(e: React.MouseEvent) {
-        e.preventDefault()
+    function handleFlagAction(e?: React.MouseEvent<HTMLElement> | React.PointerEvent<HTMLElement> | PointerEvent) {
+        if (e && 'preventDefault' in e) e.preventDefault()
         if (isOver || cell.state === 'revealed') return
         onFlag(row, col)
     }
@@ -359,21 +414,32 @@ function CellView({ cell, row, col, cSize, scanActive, onReveal, onFlag, onChord
     const longPressHandlers = useLongPress({
         threshold: 400,
         moveTolerance: 10,
-        onLongPress: () => {
-            if (isOver || cell.state === 'revealed') return
-            onFlag(row, col)
-        },
+        onLongPress: handleFlagAction,
         onClick: handleClickAction,
+        onContextMenu: handleFlagAction,
     })
+
+    const ariaLabel = `Cell ${row + 1},${col + 1}${
+        cell.state === 'flagged'
+            ? ', flagged'
+            : cell.state === 'question'
+            ? ', question marked'
+            : cell.state === 'revealed'
+            ? cell.isMine
+                ? ', mine'
+                : cell.adjacentMines > 0
+                ? `, ${cell.adjacentMines} adjacent mines`
+                : ', empty'
+            : ', hidden'
+    }`
 
     return (
         <div
             className={cls}
             style={style}
             {...longPressHandlers}
-            onContextMenu={handleContextMenu}
             role="gridcell"
-            aria-label={`Cell ${row + 1},${col + 1}${cell.state === 'flagged' ? ', flagged' : ''}${cell.state === 'revealed' && !cell.isMine ? `, ${cell.adjacentMines} adjacent mines` : ''}`}
+            aria-label={ariaLabel}
         >
             {content}
         </div>
@@ -643,6 +709,14 @@ export default function App() {
         return () => window.removeEventListener('keydown', onKey)
     })
 
+    // Cleanup timers on unmount
+    useEffect(() => {
+        return () => {
+            if (scanTimerRef.current) clearTimeout(scanTimerRef.current)
+            if (tickRef.current) clearInterval(tickRef.current)
+        }
+    }, [])
+
     function newGame() {
         if (scanTimerRef.current) clearTimeout(scanTimerRef.current)
         setDefuseMode(false)
@@ -650,28 +724,24 @@ export default function App() {
     }
 
     function applySettings(newSettings: GameSettings) {
+        if (scanTimerRef.current) clearTimeout(scanTimerRef.current)
         setSettings(newSettings)
         setDefuseMode(false)
         dispatch({ type: 'RESET', settings: newSettings })
     }
 
     const handleReveal = useCallback((row: number, col: number) => {
-        if (gameState.phase === 'idle') {
-            dispatch({ type: 'FIRST_CLICK', row, col })
-            if (settings.soundEnabled) playRevealSound()
-            return
-        }
         dispatch({ type: 'REVEAL', row, col })
         if (settings.soundEnabled) playRevealSound()
         triggerHaptic(15)
-    }, [gameState.phase, settings.soundEnabled])
+    }, [settings.soundEnabled])
 
     const handleFlag = useCallback((row: number, col: number) => {
         if (gameState.phase === 'idle' || gameState.phase === 'running') {
             if (defuseMode) {
-                // Defuse power-up: remove mine from hidden cell
+                // Defuse power-up: remove mine from hidden, flagged, or question cell
                 const cell = gameState.board[row]?.[col]
-                if (cell?.state === 'hidden' && cell.isMine) {
+                if (cell && (cell.state === 'hidden' || cell.state === 'flagged' || cell.state === 'question') && cell.isMine) {
                     dispatch({ type: 'POWERUP_DEFUSE', row, col })
                     setDefuseMode(false)
                     if (settings.soundEnabled) playPowerUpSound()
