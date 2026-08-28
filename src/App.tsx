@@ -171,7 +171,7 @@ function reducer(state: GameState, action: Action): GameState {
         }
 
         case 'FLAG': {
-            if (state.phase !== 'running') return state
+            if (state.phase !== 'running' && state.phase !== 'idle') return state
             const cell = board[action.row][action.col]
             if (cell.state === 'revealed') return state
             const newBoard = toggleFlag(board, action.row, action.col, action.allowQuestion)
@@ -350,8 +350,8 @@ function CellView({ cell, row, col, cSize, scanActive, onReveal, onFlag, onChord
         else if (cell.state === 'revealed' && cell.adjacentMines > 0) onChord(row, col)
     }
 
-    function handleContextMenu(e: React.MouseEvent) {
-        e.preventDefault()
+    function handleFlagAction(e?: React.MouseEvent<HTMLElement> | React.PointerEvent<HTMLElement> | PointerEvent) {
+        if (e && 'preventDefault' in e) e.preventDefault()
         if (isOver || cell.state === 'revealed') return
         onFlag(row, col)
     }
@@ -359,21 +359,32 @@ function CellView({ cell, row, col, cSize, scanActive, onReveal, onFlag, onChord
     const longPressHandlers = useLongPress({
         threshold: 400,
         moveTolerance: 10,
-        onLongPress: () => {
-            if (isOver || cell.state === 'revealed') return
-            onFlag(row, col)
-        },
+        onLongPress: handleFlagAction,
         onClick: handleClickAction,
+        onContextMenu: handleFlagAction,
     })
+
+    const ariaLabel = `Cell ${row + 1},${col + 1}${
+        cell.state === 'flagged'
+            ? ', flagged'
+            : cell.state === 'question'
+            ? ', question marked'
+            : cell.state === 'revealed'
+            ? cell.isMine
+                ? ', mine'
+                : cell.adjacentMines > 0
+                ? `, ${cell.adjacentMines} adjacent mines`
+                : ', empty'
+            : ', hidden'
+    }`
 
     return (
         <div
             className={cls}
             style={style}
             {...longPressHandlers}
-            onContextMenu={handleContextMenu}
             role="gridcell"
-            aria-label={`Cell ${row + 1},${col + 1}${cell.state === 'flagged' ? ', flagged' : ''}${cell.state === 'revealed' && !cell.isMine ? `, ${cell.adjacentMines} adjacent mines` : ''}`}
+            aria-label={ariaLabel}
         >
             {content}
         </div>
