@@ -194,7 +194,7 @@ export function checkWin(board: Cell[][], rows: number, cols: number): boolean {
     return true
 }
 
-export function revealAllMines(board: Cell[][], rows: number, cols: number): Cell[][] {
+export function revealAllMines(board: Cell[][], _rows?: number, _cols?: number): Cell[][] {
     return board.map(row =>
         row.map(cell =>
             cell.isMine && cell.state !== 'flagged'
@@ -245,7 +245,7 @@ export function findSafeCell(board: Cell[][], rows: number, cols: number): [numb
 }
 
 /** Flag all mines */
-export function flagAllMines(board: Cell[][], rows: number, cols: number): Cell[][] {
+export function flagAllMines(board: Cell[][], _rows?: number, _cols?: number): Cell[][] {
     return board.map(row =>
         row.map(cell =>
             cell.isMine && cell.state === 'hidden'

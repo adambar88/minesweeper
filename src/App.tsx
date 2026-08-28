@@ -57,8 +57,12 @@ const POWERUP_EMOJIS: Record<PowerUpType, string> = {
 // ── Storage helpers ────────────────────────────────────────
 
 function load<T>(key: string, fallback: T): T {
-    try { return { ...fallback, ...JSON.parse(localStorage.getItem(key) ?? 'null') } ?? fallback }
-    catch { return fallback }
+    try {
+        const item = localStorage.getItem(key)
+        return item ? { ...fallback, ...JSON.parse(item) } : fallback
+    } catch {
+        return fallback
+    }
 }
 
 function save(key: string, val: unknown) {
